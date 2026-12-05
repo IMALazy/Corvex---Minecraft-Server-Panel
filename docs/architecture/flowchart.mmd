@@ -1,0 +1,161 @@
+```mermaid
+flowchart TB
+    %% ===== EXTERNAL =====
+    User((Admin/User))
+    Discord((Discord Server))
+    MCServer((Minecraft Server))
+    GitHub((GitHub Releases))
+
+    %% ===== INSTALLER =====
+    subgraph Install["Installation"]
+        InstallSh[install.sh / install.ps1]
+        Checksum[SHA-256 Verify]
+        Binary[corvex binary]
+    end
+
+    %% ===== BINARY =====
+    subgraph BinaryApp["CORVEX Single Binary"]
+        direction TB
+
+        %% CLI Layer
+        CLI[CLI Entrypoint]
+        CLI -->|corvex start| HTTPServer
+        CLI -->|corvex version| Version
+        CLI -->|/resetpassword| ResetPass
+        CLI -->|/users| UserMgmt
+        CLI -->|/help| Help
+
+        %% HTTP/WebSocket Server
+        HTTPServer[HTTP + WS Server :8080]
+        StaticFS[Embedded Static FS<br/>(React Build)]
+
+        %% API Routes
+        subgraph API["REST API"]
+            AuthAPI[/api/auth/*]
+            SetupAPI[/api/setup]
+            ServerAPI[/api/servers/*]
+            FileAPI[/api/servers/:id/files*]
+            MetricsAPI[/api/servers/:id/metrics]
+            BackupAPI[/api/servers/:id/backups*]
+            TaskAPI[/api/servers/:id/tasks*]
+            DiscordAPI[/api/integrations/discord*]
+            UserAPI[/api/users*]
+        end
+
+        %% WebSocket
+        WS[/ws<br/>console:<id><br/>metrics:<id><br/>status:<id>]
+
+        %% Middleware
+        AuthMW[Auth Middleware<br/>JWT + Rate Limit]
+        CSRF[CSRF Protection]
+        RBAC[RBAC Check]
+
+        %% Core Services
+        subgraph Core["Core Services"]
+            EventBus[Event Bus]
+            ServerMgr[Server Manager]
+            Console[Console Ring Buffer<br/>5000 lines]
+            MetricsCollector[Metrics Collector<br/>2s interval]
+            Scheduler[Cron Scheduler]
+            BackupSys[Backup System]
+            FileSys[File System<br/>Path Safety]
+            Editor[Config Editor<br/>JSON/YAML Validation]
+        end
+
+        %% Discord Bot
+        subgraph DiscordBot["Discord Bot (Goroutine)"]
+            BotCore[Bot Core<br/>DiscordGo]
+            SlashCmd[Slash Commands<br/>/start /stop /restart /status /cmd]
+            StatusEmbed[Live Status Embed<br/>60s update]
+            ChatBridge[Two-Way Chat Bridge]
+            Notifications[Event Notifications]
+        end
+
+        %% Data Layer
+        subgraph Data["Data Layer"]
+            SQLite[(SQLite<br/>corvex.db)]
+            Config[corvex.yaml]
+            DiscordKey[discord.key<br/>(encryption)]
+        end
+    end
+
+    %% ===== CONNECTIONS =====
+    %% Install flow
+    GitHub -->|download| InstallSh
+    InstallSh -->|verify| Checksum
+    Checksum -->|install| Binary
+    Binary -->|symlink| CLI
+
+    %% User access
+    User -->|Browser| HTTPServer
+    HTTPServer -->|serve| StaticFS
+    StaticFS -->|React App| User
+
+    %% API flow
+    User -->|HTTPS| AuthMW
+    AuthMW -->|valid| API
+    AuthMW -->|invalid| HTTPServer
+    API -->|check perms| RBAC
+    RBAC -->|allowed| Core
+    RBAC -->|denied| HTTPServer
+
+    %% WebSocket
+    User -->|WS Upgrade| WS
+    WS -->|auth cookie| AuthMW
+    WS -->|subscribe| Core
+
+    %% Core interactions
+    ServerMgr -->|spawn| MCServer
+    MCServer -->|stdout/stderr| Console
+    Console -->|broadcast| WS
+    Console -->|log| SQLite
+    MCServer -->|metrics| MetricsCollector
+    MetricsCollector -->|sample| SQLite
+    MetricsCollector -->|push| WS
+    Scheduler -->|trigger| ServerMgr
+    Scheduler -->|trigger| BackupSys
+    Scheduler -->|trigger| Console
+    BackupSys -->|save-off/on| MCServer
+    BackupSys -->|archive| SQLite
+    FileSys -->|read/write| MCServer
+    Editor -->|validate| FileSys
+
+    %% Discord
+    Discord -->|Gateway| BotCore
+    BotCore -->|register| SlashCmd
+    BotCore -->|listen| ChatBridge
+    BotCore -->|listen| Notifications
+    SlashCmd -->|verify role| Discord
+    SlashCmd -->|execute| ServerMgr
+    StatusEmbed -->|edit message| Discord
+    ChatBridge -->|Discord→Game| MCServer
+    ChatBridge -->|Game→Discord| Discord
+    Notifications -->|embed| Discord
+    EventBus -->|publish| DiscordBot
+    EventBus -->|publish| Core
+    Core -->|publish| EventBus
+
+    %% Data
+    Core -->|read/write| SQLite
+    CLI -->|read/write| SQLite
+    DiscordBot -->|encrypt/decrypt| DiscordKey
+    DiscordBot -->|read/write| SQLite
+    Config -->|load| HTTPServer
+
+    %% Styling
+    classDef ext fill:#1e222f,stroke:#2a3042,color:#e2e8f0
+    classDef bin fill:#161922,stroke:#3b82f6,color:#f1f5f9
+    classDef api fill:#1d3461,stroke:#3b82f6,color:#dbeafe
+    classDef core fill:#1e222f,stroke:#22c55e,color:#4ade80
+    classDef disc fill:#1e0b36,stroke:#a855f7,color:#d8b4fe
+    classDef data fill:#143326,stroke:#22c55e,color:#86efac
+    classDef inst fill:#3b181e,stroke:#ef4444,color:#fca5a5
+
+    class User,Discord,MCServer,GitHub ext
+    class BinaryApp,CLI,HTTPServer,StaticFS,WS,AuthMW,CSRF,RBAC,EventBus bin
+    class AuthAPI,SetupAPI,ServerAPI,FileAPI,MetricsAPI,BackupAPI,TaskAPI,DiscordAPI,UserAPI api
+    class ServerMgr,Console,MetricsCollector,Scheduler,BackupSys,FileSys,Editor core
+    class BotCore,SlashCmd,StatusEmbed,ChatBridge,Notifications disc
+    class SQLite,Config,DiscordKey data
+    class InstallSh,Checksum,Binary inst
+```
